@@ -42,7 +42,7 @@
 // speeds up no recognition, and the page says so. The buy keeps the ADR-007 guard
 // (Hub -> Mode 1 redirect; only a ready standalone Pi Browser pays here).
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { TEC_COLORS } from '@yasser172/tec-ui';
 import {
   isHubNavigation,
@@ -58,6 +58,12 @@ const ELITE_PRO = { id: 'elite_pro_monthly', name: 'Elite Pro (monthly)', price:
 export default function ElitePro() {
   const [piReady, setPiReady] = useState(false);
   const [status, setStatus]   = useState<string>('');
+  // One payment at a time. The ref is set synchronously, so a second tap in the same
+  // tick is refused before any record exists (each record gets its own idempotency
+  // key at the BFF, so two taps would otherwise be two payments). `busy` disables the
+  // button for as long as this payment's own request runs.
+  const inFlight = useRef(false);
+  const [busy, setBusy] = useState(false);
 
   // Reflect the real subscription (activated by commerce-service when a Pro payment
   // completes). Pro ONLY while the period is live — no auto-renewal / no downgrade job.
@@ -87,6 +93,7 @@ export default function ElitePro() {
   }, []);
 
   const handleSubscribe = async () => {
+    if (inFlight.current) return;
     const { id, name, price } = ELITE_PRO;
 
     // ── ADR-007 guard — ALWAYS before touching window.Pi ──
@@ -96,17 +103,24 @@ export default function ElitePro() {
     }
 
     // ── Mode 2: standalone Pi Browser payment ──
-    setStatus('Creating payment…');
-    const internalId = await createPaymentRecord(price, id, name);
-    if (!internalId) { setStatus('Could not start payment.'); return; }
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      setStatus('Creating payment…');
+      const internalId = await createPaymentRecord(price, id, name);
+      if (!internalId) { setStatus('Could not start payment.'); return; }
 
-    setStatus('Awaiting Pi approval…');
-    const result = await createU2APayment(price, name, { item_id: id, plan: 'PRO' }, internalId);
-    setStatus(
-      result.success ? `✅ Subscribed — txid ${result.txid}` :
-      result.status === 'cancelled' ? 'Payment cancelled.' :
-      `❌ ${result.message ?? 'Payment failed.'}`,
-    );
+      setStatus('Awaiting Pi approval…');
+      const result = await createU2APayment(price, name, { item_id: id, plan: 'PRO' }, internalId);
+      setStatus(
+        result.success ? `✅ Subscribed — txid ${result.txid}` :
+        result.status === 'cancelled' ? 'Payment cancelled.' :
+        `❌ ${result.message ?? 'Payment failed.'}`,
+      );
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
   };
 
   if (isSubscribed) {
@@ -142,10 +156,12 @@ export default function ElitePro() {
       </p>
       <button
         onClick={handleSubscribe}
+        disabled={busy}
+        aria-busy={busy}
         style={{
           background: `linear-gradient(135deg, ${TEC_COLORS.gold}, ${TEC_COLORS.goldDark})`,
           color: '#0a0800', border: 'none', borderRadius: 10,
-          padding: '11px 20px', fontWeight: 700, cursor: 'pointer',
+          padding: '11px 20px', fontWeight: 700, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1,
         }}>
         Subscribe with Pi
       </button>

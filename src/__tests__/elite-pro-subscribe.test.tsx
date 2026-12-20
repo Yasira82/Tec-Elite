@@ -61,6 +61,51 @@ describe('Elite Pro', () => {
     expect(screen.getByText(/Subscribed/)).toBeTruthy();
   });
 
+  it('two immediate taps start ONE payment: one record, one Pi flow, button disabled meanwhile (GPT #61 r1)', async () => {
+    subscription({ success: true, data: { subscription: { plan: 'FREE' } } });
+    let finish: (v: { success: boolean; txid: string }) => void = () => {};
+    pay.createU2APayment.mockImplementationOnce(() => new Promise((r) => { finish = r; }));
+    await mount();
+    const btn = screen.getByRole('button', { name: 'Subscribe with Pi' }) as HTMLButtonElement;
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await flush();
+    expect(pay.createPaymentRecord).toHaveBeenCalledTimes(1);
+    expect(pay.createU2APayment).toHaveBeenCalledTimes(1);
+    expect(btn.disabled).toBe(true);
+    fireEvent.click(btn);
+    await flush();
+    expect(pay.createPaymentRecord).toHaveBeenCalledTimes(1);
+    await act(async () => { finish({ success: true, txid: 'tx-1' }); });
+    await flush();
+    expect(btn.disabled).toBe(false);
+  });
+
+  it('two taps inside one render (before the button can disable) still start ONE payment', async () => {
+    subscription({ success: true, data: { subscription: { plan: 'FREE' } } });
+    pay.createU2APayment.mockImplementationOnce(() => new Promise(() => {}));
+    await mount();
+    const btn = screen.getByRole('button', { name: 'Subscribe with Pi' }) as HTMLButtonElement;
+    await act(async () => { btn.click(); btn.click(); });
+    await flush();
+    expect(pay.createPaymentRecord).toHaveBeenCalledTimes(1);
+    expect(pay.createU2APayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed start frees the button for a retry', async () => {
+    subscription({ success: true, data: { subscription: { plan: 'FREE' } } });
+    pay.createPaymentRecord.mockResolvedValueOnce(null as never);
+    await mount();
+    const btn = screen.getByRole('button', { name: 'Subscribe with Pi' }) as HTMLButtonElement;
+    fireEvent.click(btn);
+    await flush();
+    expect(screen.getByText('Could not start payment.')).toBeTruthy();
+    expect(btn.disabled).toBe(false);
+    fireEvent.click(btn);
+    await flush();
+    expect(pay.createPaymentRecord).toHaveBeenCalledTimes(2);
+  });
+
   it('inside the Hub it never touches window.Pi — the Hub takes the payment (ADR-007)', async () => {
     subscription({ success: true, data: { subscription: { plan: 'FREE' } } });
     pay.isHubNavigation.mockReturnValue(true);
