@@ -33,13 +33,32 @@
 // field a certificate would print. The missing pieces are a record of the purchase,
 // a rendered artefact, and a route to fetch it. And the purchase must be gated on
 // actually HOLDING the recognition being certified, or this comes straight back.
+//
+// ── Pro (owner, 2026-12-20) ────────────────────────────────────────────────────
+//
+// Elite now sells ONE thing: Pro, the monthly subscription every TEC app has,
+// bought as `elite_pro_monthly` (10π) and activated by commerce for THIS app
+// (`source: elite`). It is support for TEC, not recognition: it grants, raises or
+// speeds up no recognition, and the page says so. The buy keeps the ADR-007 guard
+// (Hub -> Mode 1 redirect; only a ready standalone Pi Browser pays here).
 
 import { useEffect, useState } from 'react';
 import { TEC_COLORS } from '@yasser172/tec-ui';
+import {
+  isHubNavigation,
+  redirectToHubPayment,
+  createPaymentRecord,
+  createU2APayment,
+} from '@/lib/pi-payment';
 import { CancelProButton } from '@/components/pro/CancelProButton';
 import { readProState } from '@/lib/subscription/read-pro-state';
 
+const ELITE_PRO = { id: 'elite_pro_monthly', name: 'Elite Pro (monthly)', price: 10 };
+
 export default function ElitePro() {
+  const [piReady, setPiReady] = useState(false);
+  const [status, setStatus]   = useState<string>('');
+
   // Reflect the real subscription (activated by commerce-service when a Pro payment
   // completes). Pro ONLY while the period is live — no auto-renewal / no downgrade job.
   const [isSubscribed, setIsSubscribed] = useState(false);
@@ -58,6 +77,37 @@ export default function ElitePro() {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if ((window as { __TEC_PI_READY?: boolean }).__TEC_PI_READY) setPiReady(true);
+    const onReady = () => setPiReady(true);
+    window.addEventListener('tec-pi-ready', onReady);
+    return () => window.removeEventListener('tec-pi-ready', onReady);
+  }, []);
+
+  const handleSubscribe = async () => {
+    const { id, name, price } = ELITE_PRO;
+
+    // ── ADR-007 guard — ALWAYS before touching window.Pi ──
+    if (isHubNavigation() || !(window as { Pi?: unknown }).Pi || !piReady) {
+      redirectToHubPayment({ amount: price, itemId: id, memo: name });   // Mode 1
+      return;
+    }
+
+    // ── Mode 2: standalone Pi Browser payment ──
+    setStatus('Creating payment…');
+    const internalId = await createPaymentRecord(price, id, name);
+    if (!internalId) { setStatus('Could not start payment.'); return; }
+
+    setStatus('Awaiting Pi approval…');
+    const result = await createU2APayment(price, name, { item_id: id, plan: 'PRO' }, internalId);
+    setStatus(
+      result.success ? `✅ Subscribed — txid ${result.txid}` :
+      result.status === 'cancelled' ? 'Payment cancelled.' :
+      `❌ ${result.message ?? 'Payment failed.'}`,
+    );
+  };
 
   if (isSubscribed) {
     return (
@@ -81,12 +131,27 @@ export default function ElitePro() {
       padding: 20, background: TEC_COLORS.surface, borderRadius: 14,
       border: `1px solid ${TEC_COLORS.gold}33`, maxWidth: 440,
     }}>
-      <h2 style={{ margin: 0, color: TEC_COLORS.gold, fontSize: 18 }}>Elite recognition is free</h2>
-      <p style={{ opacity: 0.75, fontSize: 13, margin: '8px 0 6px' }}>
-        It is granted when the criteria pass — from verified evidence, never from a
-        payment. There is nothing to buy here, and there never will be.
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+        <h2 style={{ margin: 0, color: TEC_COLORS.gold, fontSize: 18 }}>Elite Pro</h2>
+        <span style={{ color: TEC_COLORS.gold, fontWeight: 800 }}>π 10<span style={{ opacity: 0.6, fontSize: 12, fontWeight: 500 }}>/mo</span></span>
+      </div>
+      <p style={{ opacity: 0.75, fontSize: 13, margin: '8px 0 14px' }}>
+        Support TEC with a monthly Pro subscription for Elite. One-time payment for 30
+        days, no auto-renewal. Recognition stays free: Pro grants, raises or speeds up
+        no recognition, which is earned from verified evidence only.
       </p>
-      <p style={{ opacity: 0.55, fontSize: 11.5, margin: 0 }}>
+      <button
+        onClick={handleSubscribe}
+        style={{
+          background: `linear-gradient(135deg, ${TEC_COLORS.gold}, ${TEC_COLORS.goldDark})`,
+          color: '#0a0800', border: 'none', borderRadius: 10,
+          padding: '11px 20px', fontWeight: 700, cursor: 'pointer',
+        }}>
+        Subscribe with Pi
+      </button>
+      <p style={{ opacity: 0.5, fontSize: 11, marginTop: 10 }}>Pi SDK: {piReady ? 'ready' : 'loading…'}</p>
+      {status && <p style={{ marginTop: 8, fontSize: 13 }}>{status}</p>}
+      <p style={{ opacity: 0.55, fontSize: 11.5, margin: '12px 0 0' }}>
         A printable certificate of a recognition you have earned is planned and not
         yet available. It will be listed here when it exists.
       </p>
