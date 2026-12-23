@@ -3,6 +3,7 @@ import {
   type RecognitionStatus, type CriterionResult,
 } from './recognition';
 import { gatewayFetch } from '@/lib/gateway-fetch';
+import { gatewayCredentials, type VerifiedSession } from '@/lib/auth/verified-session';
 
 // Server-only Elite backend access (C-127). Calls the real Elite read-layer
 // (identity-service) via the gateway with the inter-service key, and maps the
@@ -12,10 +13,11 @@ import { gatewayFetch } from '@/lib/gateway-fetch';
 // (API_GATEWAY_URL) — never shipped to the client.
 const GW = process.env.API_GATEWAY_URL ?? '';
 
-const gwHeaders = () => ({
+// About the person's own data: their token, so the service checks the owner itself. Public: the internal key.
+const gwHeaders = (who: VerifiedSession | null = null) => ({
   'Content-Type': 'application/json',
   'x-request-id': crypto.randomUUID(),
-  ...(process.env.INTERNAL_SECRET && { 'x-internal-key': process.env.INTERNAL_SECRET }),
+  ...gatewayCredentials(who),
 });
 
 const day = (v: unknown) => (v ? String(v).slice(0, 10) : undefined); // ISO datetime → YYYY-MM-DD
@@ -57,11 +59,12 @@ export interface ResolvedRecognitions {
 // session by the BFF (never a client param, P6). No session or an unreachable
 // backend resolves to (recognitions: [], source: 'unavailable') so the page shows
 // an honest empty state — never a fabricated sample (C-135 §4).
-export async function resolveOwnRecognitions(owner: string | null): Promise<ResolvedRecognitions> {
+export async function resolveOwnRecognitions(who: VerifiedSession | null): Promise<ResolvedRecognitions> {
+  const owner = who?.username ?? null;
   if (GW && owner) {
     try {
       const res = await gatewayFetch(`${GW}/api/identity/elite/recognitions/${encodeURIComponent(owner)}`, {
-        headers: gwHeaders(), cache: 'no-store',
+        headers: gwHeaders(who), cache: 'no-store',
       });
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
